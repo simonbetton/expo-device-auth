@@ -81,6 +81,8 @@ export interface BiometricAvailability {
 }
 
 export interface DeviceAuthState {
+  /** Null means an existing credential predates PIN length metadata. */
+  configuredPinLength?: PinLength | null;
   needsSetup: boolean;
   isSessionValid: boolean;
   biometricPreferenceEnabled: boolean;

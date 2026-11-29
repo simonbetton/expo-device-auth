@@ -5,9 +5,10 @@ import {
   createMemoryDeviceAuthStorage,
 } from "../device-auth-controller";
 import type { BiometricDriver } from "../device-auth-controller";
+import { createPinVerifier } from "../pin-verifier";
 import type { PinHashDriver } from "../pin-verifier";
 import { deferred } from "../test-support/jest-mocks";
-import type { DeviceAuthConfig } from "../types";
+import type { DeviceAuthConfig, PinLength } from "../types";
 
 const pin = { confirmation: "1234", pin: "1234" };
 const replacement = { confirmation: "5678", pin: "5678" };
@@ -45,6 +46,74 @@ const deferredBiometrics = () => {
 };
 
 describe("credential and session transitions", () => {
+  it.each([
+    { enrolledLength: 4, nextPin: "987654", oldPin: "1234", targetLength: 6 },
+    { enrolledLength: 6, nextPin: "9876", oldPin: "123456", targetLength: 4 },
+  ] satisfies {
+    enrolledLength: PinLength;
+    nextPin: string;
+    oldPin: string;
+    targetLength: PinLength;
+  }[])(
+    "learns a legacy $enrolledLength-digit PIN before changing to $targetLength digits",
+    async ({ enrolledLength, nextPin, oldPin, targetLength }) => {
+      const options = optionsFor();
+      const verifier = await createPinVerifier(oldPin, {
+        iterations: options.verifierIterations,
+        randomBytes: options.randomBytes,
+      });
+      await options.storage.setItem(
+        "expo-device-auth.default.credential",
+        JSON.stringify({
+          biometricPreferenceEnabled: false,
+          failedAttempts: 0,
+          lockoutLevel: 0,
+          verifier,
+          version: 1,
+        })
+      );
+      const controller = createDeviceAuthController(
+        { pinLength: targetLength },
+        options
+      );
+      const before = await controller.getState();
+
+      const wrong = await controller.authenticateWithPin(nextPin);
+      const afterWrong = await controller.getState();
+      const verified = await controller.authenticateWithPin(oldPin);
+      const afterVerification = await controller.getState();
+      const changed = await controller.changePin({
+        confirmation: nextPin,
+        pin: nextPin,
+      });
+      const afterChange = await controller.getState();
+
+      expect({
+        afterChange,
+        afterVerification,
+        afterWrong,
+        before,
+        changed,
+        verified,
+        wrong,
+      }).toMatchObject({
+        afterChange: {
+          configuredPinLength: targetLength,
+          isSessionValid: false,
+        },
+        afterVerification: {
+          configuredPinLength: enrolledLength,
+          isSessionValid: true,
+        },
+        afterWrong: { configuredPinLength: null },
+        before: { configuredPinLength: null, needsSetup: false },
+        changed: { status: "success" },
+        verified: success,
+        wrong: { error: { code: "pin_mismatch" }, status: "error" },
+      });
+    }
+  );
+
   it("commits only one overlapping setup for the same store and scope", async () => {
     const options = optionsFor();
     const first = createDeviceAuthController({ pinLength: 4 }, options);

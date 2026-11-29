@@ -113,6 +113,8 @@ export const PinSetupScreen = ({
 
 export interface ChangePinScreenProps {
   pinLength: PinLength;
+  /** The enrolled length, or null to let a user select their legacy PIN length. */
+  currentPinLength?: PinLength | null | undefined;
   onVerifyCurrentPin: (pin: string) => AuthResult | Promise<AuthResult>;
   onComplete: CompletePin;
   styles?: FlowStyles;
@@ -121,6 +123,7 @@ export interface ChangePinScreenProps {
 
 export const ChangePinScreen = ({
   pinLength,
+  currentPinLength,
   onVerifyCurrentPin,
   onComplete,
   styles,
@@ -129,6 +132,13 @@ export const ChangePinScreen = ({
   const [stage, setStage] = useState<ChangeStage>({ step: "current" });
   const [message, setMessage] = useState<string | null>(null);
   const [resetKey, setResetKey] = useState(0);
+  const [legacyPinLength, setLegacyPinLength] = useState<PinLength>();
+  const isCurrentStep = stage.step === "current";
+  const isLegacyPin = isCurrentStep && currentPinLength === null;
+  const currentEntryLength =
+    currentPinLength === null ? legacyPinLength : currentPinLength;
+  const entryLength =
+    (isCurrentStep ? currentEntryLength : undefined) ?? pinLength;
 
   const handleSubmit = async (pin: string) => {
     if (stage.step === "current") {
@@ -198,8 +208,9 @@ export const ChangePinScreen = ({
       ) : (
         <PinEntryScreen
           key={`${stage.step}-${resetKey}`}
-          pinLength={pinLength}
+          pinLength={entryLength}
           title={changeTitles[stage.step]}
+          {...(isLegacyPin ? { onPinLengthChange: setLegacyPinLength } : {})}
           onSubmit={handleSubmit}
           {...(styles === undefined ? {} : { styles })}
           {...(slots === undefined ? {} : { slots })}
