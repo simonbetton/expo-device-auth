@@ -16,6 +16,7 @@ import {
   View,
 } from "react-native";
 
+import { normalizeDeviceAuthConfig } from "./config";
 import { createDeviceAuthController } from "./device-auth-controller";
 import type {
   BiometricDriver,
@@ -30,7 +31,12 @@ import {
 } from "./expo-adapters";
 import { PinEntryScreen } from "./pin-entry-screen";
 import type { PinEntrySlots, PinEntryStyles } from "./pin-entry-screen";
-import type { AuthResult, DeviceAuthConfig, PinLength } from "./types";
+import type {
+  AuthResult,
+  DeviceAuthConfig,
+  NormalizedDeviceAuthConfig,
+  PinLength,
+} from "./types";
 import { useMountEffect } from "./use-mount-effect";
 
 export interface DeviceAuthPromptOptions {
@@ -200,19 +206,26 @@ export const DeviceAuthProvider = React.forwardRef<
     },
     ref
   ) => {
+    // Normalization gives defaults and lockout arrays a stable representation.
+    const configKey = providedController
+      ? ""
+      : JSON.stringify(normalizeDeviceAuthConfig(requiredConfig(config)));
     const controller = useMemo(
       () =>
         providedController ??
-        createDeviceAuthController(requiredConfig(config), {
-          biometrics: biometrics ?? createExpoBiometricDriver(),
-          pinHashDriver: createQuickCryptoPinHashDriver(),
-          randomBytes: randomBytes ?? createQuickCryptoRandomBytes(),
-          storage: storage ?? createExpoSecureStoreStorage(),
-          ...(verifierIterations === undefined ? {} : { verifierIterations }),
-        }),
+        createDeviceAuthController(
+          JSON.parse(configKey) as NormalizedDeviceAuthConfig,
+          {
+            biometrics: biometrics ?? createExpoBiometricDriver(),
+            pinHashDriver: createQuickCryptoPinHashDriver(),
+            randomBytes: randomBytes ?? createQuickCryptoRandomBytes(),
+            storage: storage ?? createExpoSecureStoreStorage(),
+            ...(verifierIterations === undefined ? {} : { verifierIterations }),
+          }
+        ),
       [
         biometrics,
-        config,
+        configKey,
         providedController,
         randomBytes,
         storage,
@@ -412,7 +425,7 @@ export const DeviceAuthProvider = React.forwardRef<
         />
         {lockOnBackground ? (
           <BackgroundLock
-            key={controllerKey(controller)}
+            key={`background-${controllerKey(controller)}`}
             onBackground={lockOnBackgroundNow}
           />
         ) : null}
