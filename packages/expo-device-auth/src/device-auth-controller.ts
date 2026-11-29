@@ -20,8 +20,15 @@ interface StoredCredential {
   lockedUntil?: number;
 }
 
-interface StoredSession {
+interface Session {
   expiresAt: number | "infinite";
+}
+
+const STORED_SESSION_VERSION = 1;
+
+interface StoredSession {
+  expiresAt: number;
+  version: typeof STORED_SESSION_VERSION;
 }
 
 export interface DeviceAuthStorage {
@@ -149,7 +156,7 @@ class StorageBackedDeviceAuthController implements DeviceAuthController {
 
   private readonly scope: ScopeOperations;
 
-  private memorySession: (StoredSession & { generation: number }) | null = null;
+  private memorySession: (Session & { generation: number }) | null = null;
 
   constructor(
     config: NormalizedDeviceAuthConfig,
@@ -588,11 +595,17 @@ class StorageBackedDeviceAuthController implements DeviceAuthController {
     }
 
     const { timeoutMs } = this.config.session;
-    const session: StoredSession = {
-      expiresAt: timeoutMs === "infinite" ? "infinite" : this.now() + timeoutMs,
-    };
+    const expiresAt =
+      timeoutMs === "infinite" ? "infinite" : this.now() + timeoutMs;
 
     if (this.config.session.persistAcrossRestarts) {
+      if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) {
+        throw new TypeError("Persisted session expiry must be a finite number");
+      }
+      const session: StoredSession = {
+        expiresAt,
+        version: STORED_SESSION_VERSION,
+      };
       await this.options.storage.setItem(
         this.sessionKey(),
         JSON.stringify(session)
@@ -606,7 +619,7 @@ class StorageBackedDeviceAuthController implements DeviceAuthController {
     }
 
     this.memorySession = {
-      ...session,
+      expiresAt,
       generation: this.scope.sessionGeneration,
     };
     return true;
@@ -622,7 +635,7 @@ class StorageBackedDeviceAuthController implements DeviceAuthController {
     return session.expiresAt === "infinite" || this.now() < session.expiresAt;
   }
 
-  private async readSession(): Promise<StoredSession | null> {
+  private async readSession(): Promise<Session | null> {
     if (!this.config.session.persistAcrossRestarts) {
       return this.memorySession?.generation === this.scope.sessionGeneration
         ? this.memorySession
@@ -634,7 +647,27 @@ class StorageBackedDeviceAuthController implements DeviceAuthController {
     }
 
     const value = await this.options.storage.getItem(this.sessionKey());
-    return value ? (JSON.parse(value) as StoredSession) : null;
+    if (value === null) {
+      return null;
+    }
+
+    try {
+      const session: unknown = JSON.parse(value);
+      if (
+        typeof session === "object" &&
+        session !== null &&
+        "version" in session &&
+        session.version === STORED_SESSION_VERSION &&
+        "expiresAt" in session &&
+        typeof session.expiresAt === "number" &&
+        Number.isFinite(session.expiresAt)
+      ) {
+        return { expiresAt: session.expiresAt };
+      }
+    } catch {
+      // A damaged cached session can be replaced by fresh authentication.
+    }
+    return null;
   }
 
   private async readCredential(): Promise<StoredCredential | null> {
