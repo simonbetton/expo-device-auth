@@ -128,8 +128,10 @@ The keypad's implicit phases are editing, full and queued, and submitting. Scree
 | Keypad | Queued or submitting | Digit or backspace | Keep the submitted value until the callback settles |
 | Keypad | Queued | Unmount before dispatch | Drop the callback |
 | Keypad | Submitting | Callback settles | Full and editable if still mounted. Rejection clears digits. Parent may replace the keypad. |
-| PIN auth screen | Enter PIN | Mismatch or controller exception | Show retry message and clear keypad |
-| PIN auth screen | Enter PIN | Other result | Report to host, clear keypad if still mounted |
+| PIN auth screen | Enter PIN | Full entry | Start a screen-owned verification with an abort signal |
+| PIN auth screen | Verifying | Mismatch or controller exception | Show retry message and clear keypad |
+| PIN auth screen | Verifying | Other result from the current verification | Report to host and clear keypad if still mounted |
+| PIN auth screen | Verifying | Recovery, unmount or a change of controller or mode | Retire verification, abort its signal and ignore late results |
 | Setup | Create | Full PIN | Confirm with candidate |
 | Setup | Confirm | Mismatch or failed save | Create with feedback |
 | Setup | Confirm | Match and successful save | Completed |
