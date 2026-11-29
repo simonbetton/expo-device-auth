@@ -2,6 +2,7 @@ import { pbkdf2Async } from "@noble/hashes/pbkdf2.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 
 const DEFAULT_ITERATIONS = 100_000;
+const MAX_PBKDF2_ITERATIONS = 2_147_483_647;
 const ASYNC_TICK_MS = 16;
 const SALT_BYTES = 16;
 const HASH_BYTES = 32;
@@ -56,6 +57,16 @@ const derivePbkdf2PinHash = async (
   iterations: number,
   pinHashDriver: PinHashDriver
 ): Promise<string> => {
+  if (
+    !Number.isInteger(iterations) ||
+    iterations < 1 ||
+    iterations > MAX_PBKDF2_ITERATIONS
+  ) {
+    throw new RangeError(
+      `PBKDF2 iterations must be an integer from 1 through ${MAX_PBKDF2_ITERATIONS}`
+    );
+  }
+
   const pinBytes = new TextEncoder().encode(pin);
   return toHex(
     await pinHashDriver.pbkdf2Sha256({
@@ -107,7 +118,7 @@ export const createPinVerifier = async (
   const randomBytes = options.randomBytes ?? defaultRandomBytes;
   const pinHashDriver = options.pinHashDriver ?? noblePinHashDriver;
   const saltBytes = randomBytes(SALT_BYTES);
-  const iterations = options.iterations ?? DEFAULT_ITERATIONS;
+  const { iterations = DEFAULT_ITERATIONS } = options;
 
   return {
     hash: await derivePbkdf2PinHash(pin, saltBytes, iterations, pinHashDriver),

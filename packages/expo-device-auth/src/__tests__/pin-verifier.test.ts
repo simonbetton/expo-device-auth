@@ -2,7 +2,9 @@ import { describe, expect, it } from "@jest/globals";
 
 import { createPinVerifier, verifyPinAgainstVerifier } from "../pin-verifier";
 import type { PinVerifier } from "../pin-verifier";
+import { mockFn } from "../test-support/jest-mocks";
 
+const MAX_PBKDF2_ITERATIONS = 2_147_483_647;
 const fixedRandomBytes = (length: number) =>
   Uint8Array.from({ length }, (_, index) => index + 1);
 
@@ -63,38 +65,82 @@ describe("pIN verifier", () => {
     );
   });
 
-  it("uses a custom PIN hash driver for PBKDF2 derivation and verification", async () => {
-    const calls: string[] = [];
-    const pinHashDriver = {
-      pbkdf2Sha256({
-        hashBytes,
+  it.each([1, 10, MAX_PBKDF2_ITERATIONS])(
+    "forwards valid iteration count %i to a custom PIN hash driver",
+    async (iterationCount) => {
+      const calls: string[] = [];
+      const pinHashDriver = {
+        pbkdf2Sha256({
+          hashBytes,
+          iterations,
+          pinBytes,
+          saltBytes,
+        }: {
+          hashBytes: number;
+          iterations: number;
+          pinBytes: Uint8Array;
+          saltBytes: Uint8Array;
+        }) {
+          calls.push(`${new TextDecoder().decode(pinBytes)}:${iterations}`);
+          const output = new Uint8Array(hashBytes);
+          output.set(saltBytes.slice(0, Math.min(hashBytes, saltBytes.length)));
+          return Promise.resolve(output);
+        },
+      };
+
+      const verifier = await createPinVerifier("1234", {
+        iterations: iterationCount,
+        pinHashDriver,
+        randomBytes: fixedRandomBytes,
+      });
+
+      await expect(
+        verifyPinAgainstVerifier("1234", verifier, { pinHashDriver })
+      ).resolves.toBe(true);
+      expect(calls).toStrictEqual([
+        `1234:${iterationCount}`,
+        `1234:${iterationCount}`,
+      ]);
+    }
+  );
+
+  it.each([
+    0,
+    -1,
+    1.5,
+    MAX_PBKDF2_ITERATIONS + 1,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    "10",
+    null,
+  ])(
+    "rejects PBKDF2 iteration count %p before calling the hash driver",
+    async (value) => {
+      const pinHashDriver = {
+        pbkdf2Sha256: mockFn(() => Promise.resolve(new Uint8Array(32))),
+      };
+      const iterations = value as number;
+      const verifier: PinVerifier = {
+        hash: "00".repeat(32),
         iterations,
-        pinBytes,
-        saltBytes,
-      }: {
-        hashBytes: number;
-        iterations: number;
-        pinBytes: Uint8Array;
-        saltBytes: Uint8Array;
-      }) {
-        calls.push(`${new TextDecoder().decode(pinBytes)}:${iterations}`);
-        const output = new Uint8Array(hashBytes);
-        output.set(saltBytes.slice(0, Math.min(hashBytes, saltBytes.length)));
-        return Promise.resolve(output);
-      },
-    };
+        kdf: "pbkdf2-hmac-sha256",
+        salt: "00".repeat(16),
+        version: 1,
+      };
 
-    const verifier = await createPinVerifier("1234", {
-      iterations: 10,
-      pinHashDriver,
-      randomBytes: fixedRandomBytes,
-    });
-
-    await expect(
-      verifyPinAgainstVerifier("1234", verifier, { pinHashDriver })
-    ).resolves.toBe(true);
-    expect(calls).toStrictEqual(["1234:10", "1234:10"]);
-  });
+      await expect(
+        createPinVerifier("1234", {
+          iterations,
+          pinHashDriver,
+          randomBytes: fixedRandomBytes,
+        })
+      ).rejects.toThrow(RangeError);
+      await expect(
+        verifyPinAgainstVerifier("1234", verifier, { pinHashDriver })
+      ).rejects.toThrow(RangeError);
+      expect(pinHashDriver.pbkdf2Sha256).not.toHaveBeenCalled();
+    }
+  );
 
   it("uses the default secure random source and rejects hash length mismatches", async () => {
     const verifier = await createPinVerifier("1234", { iterations: 10 });

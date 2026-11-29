@@ -1,8 +1,27 @@
 import { describe, expect, it } from "@jest/globals";
 
 import { normalizeDeviceAuthConfig } from "../config";
+import type { PinLength } from "../types";
 
 describe("normalizeDeviceAuthConfig", () => {
+  it.each([4, 6] as const)(
+    "accepts a numeric PIN length of %i",
+    (pinLength) => {
+      expect(normalizeDeviceAuthConfig({ pinLength }).pinLength).toBe(
+        pinLength
+      );
+    }
+  );
+
+  it.each([0, 5, 4.5, Number.NaN, "6", null, undefined])(
+    "rejects runtime PIN length %p",
+    (pinLength) => {
+      expect(() =>
+        normalizeDeviceAuthConfig({ pinLength: pinLength as PinLength })
+      ).toThrow("PIN length must be 4 or 6");
+    }
+  );
+
   it("accepts scope keys that are valid SecureStore key segments", () => {
     expect(
       normalizeDeviceAuthConfig({
