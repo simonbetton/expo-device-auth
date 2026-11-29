@@ -98,12 +98,14 @@ Explicit request modes are `authenticate` and `reauthenticate`. Implicit phases 
 Invariants
 
 - One request owns a provider prompt. An overlapping request returns cancelled while the owner continues. Late results can settle only their own request.
+- Each controller activation gives the prompt API a new lifetime. Replacing the controller or unmounting retires that lifetime. Retired handles return cancelled for new prompt requests, and their lock and reset wrappers reject with an inactive-handle error.
 - Cancel, recovery, Android back, configured background, explicit lock/reset and scope disposal settle the outstanding request. Built-in methods observe its abort signal. Injected controllers must honor that signal to prevent a late session write.
 - App background is the native `background` state. The transient `inactive` state alone keeps the current request, including while system UI is displayed. The listener follows the selected controller and the current flag.
 
 | From | Event and guard | Next state or result |
 | --- | --- | --- |
-| Idle | API request | Checking state |
+| Idle | API request from the current handle | Checking state |
+| Any | API request from a retired handle | Return cancelled to that caller |
 | Checking | PIN absent | Settled, `no_pin` |
 | Checking | Authenticate and session valid | Settled, cached-session success |
 | Checking | Fresh auth needed and biometrics effective | Native prompt |
