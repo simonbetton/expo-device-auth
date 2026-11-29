@@ -22,6 +22,13 @@ type AppPlugin = (
   props?: PluginProps
 ) => AppPluginConfig;
 
+const packageManifest = jest.requireActual<{ name: string; version: string }>(
+  "../../package.json"
+);
+const quickCryptoPluginPath = expect.stringMatching(
+  /react-native-quick-crypto[/\\]app\.plugin\.js$/u
+);
+
 const loadPlugin = async (): Promise<AppPlugin> => {
   const pluginPath = "../../app.plugin.js";
   const { default: plugin } = await import(pluginPath);
@@ -63,8 +70,8 @@ describe("expo config plugin", () => {
 
     expect(createRunOncePlugin).toHaveBeenCalledWith(
       expect.any(Function),
-      "expo-device-auth",
-      "0.0.0"
+      packageManifest.name,
+      packageManifest.version
     );
     expect(withPlugins).toHaveBeenCalledWith(config, [
       [
@@ -78,7 +85,7 @@ describe("expo config plugin", () => {
           faceIDPermission: "Use Face ID to unlock Example.",
         },
       ],
-      "react-native-quick-crypto",
+      quickCryptoPluginPath,
     ]);
     expect(result.plugins).toHaveLength(3);
   });
@@ -100,7 +107,7 @@ describe("expo config plugin", () => {
           faceIDPermission: "Allow $(PRODUCT_NAME) to use Face ID.",
         },
       ],
-      "react-native-quick-crypto",
+      quickCryptoPluginPath,
     ]);
   });
 });
