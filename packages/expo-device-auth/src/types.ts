@@ -76,6 +76,8 @@ export type BiometricAvailabilityReason =
 export interface BiometricAvailability {
   hardwareSupported: boolean;
   enrolled: boolean;
+  /** Strongest enrolled biometric level reported by Android, when available. */
+  androidEnrolledLevel?: "strong" | "weak";
   supportedTypes: ("face" | "fingerprint" | "iris")[];
   reason: BiometricAvailabilityReason;
 }

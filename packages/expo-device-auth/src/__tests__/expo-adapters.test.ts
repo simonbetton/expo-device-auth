@@ -10,6 +10,7 @@ import {
   createQuickCryptoRandomBytes,
 } from "../expo-adapters";
 import { clearAllMocks, mocked } from "../test-support/jest-mocks";
+import { Platform } from "../test-support/react-native-mock";
 
 jest.mock<Partial<typeof SecureStore>>("expo-secure-store", () => ({
   deleteItemAsync: jest.fn<typeof SecureStore.deleteItemAsync>(),
@@ -25,7 +26,16 @@ jest.mock<Partial<typeof LocalAuthentication>>(
       FINGERPRINT: 1,
       IRIS: 3,
     },
+    SecurityLevel: {
+      BIOMETRIC: 2,
+      BIOMETRIC_STRONG: 3,
+      BIOMETRIC_WEAK: 2,
+      NONE: 0,
+      SECRET: 1,
+    },
     authenticateAsync: jest.fn<typeof LocalAuthentication.authenticateAsync>(),
+    getEnrolledLevelAsync:
+      jest.fn<typeof LocalAuthentication.getEnrolledLevelAsync>(),
     hasHardwareAsync: jest.fn<typeof LocalAuthentication.hasHardwareAsync>(),
     isEnrolledAsync: jest.fn<typeof LocalAuthentication.isEnrolledAsync>(),
     supportedAuthenticationTypesAsync:
@@ -36,6 +46,7 @@ jest.mock<Partial<typeof LocalAuthentication>>(
 describe("expo adapters", () => {
   beforeEach(() => {
     clearAllMocks();
+    Platform.OS = "ios";
   });
 
   it("adapts SecureStore to DeviceAuthStorage", async () => {
@@ -104,6 +115,8 @@ describe("expo adapters", () => {
       reason: "available",
       supportedTypes: ["fingerprint", "face"],
     });
+    expect(LocalAuthentication.isEnrolledAsync).toHaveBeenCalledTimes(1);
+    expect(LocalAuthentication.getEnrolledLevelAsync).not.toHaveBeenCalled();
     await expect(
       driver.authenticate({
         androidSecurityLevel: "strong",
@@ -117,6 +130,38 @@ describe("expo adapters", () => {
       fallbackLabel: "",
     });
   });
+
+  it.each([
+    ["strong", LocalAuthentication.SecurityLevel.BIOMETRIC_STRONG, "strong"],
+    ["weak", LocalAuthentication.SecurityLevel.BIOMETRIC_WEAK, "weak"],
+    ["non-biometric", LocalAuthentication.SecurityLevel.SECRET, undefined],
+    ["absent", LocalAuthentication.SecurityLevel.NONE, undefined],
+  ] as const)(
+    "reads %s Android biometric enrollment",
+    async (_label, level, strength) => {
+      Platform.OS = "android";
+      mocked(LocalAuthentication.hasHardwareAsync).mockResolvedValue(true);
+      mocked(LocalAuthentication.getEnrolledLevelAsync).mockResolvedValue(
+        level
+      );
+      mocked(
+        LocalAuthentication.supportedAuthenticationTypesAsync
+      ).mockResolvedValue([
+        LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION,
+      ]);
+
+      await expect(
+        createExpoBiometricDriver().getAvailability()
+      ).resolves.toStrictEqual({
+        ...(strength === undefined ? {} : { androidEnrolledLevel: strength }),
+        enrolled: strength !== undefined,
+        hardwareSupported: true,
+        reason: strength === undefined ? "not_enrolled" : "available",
+        supportedTypes: ["face"],
+      });
+      expect(LocalAuthentication.isEnrolledAsync).not.toHaveBeenCalled();
+    }
+  );
 
   it("maps Expo biometric prompt failures to adapter failures", async () => {
     mocked(LocalAuthentication.authenticateAsync).mockResolvedValue({

@@ -172,7 +172,8 @@ class StorageBackedDeviceAuthController implements DeviceAuthController {
         biometricAvailability,
         biometricPreferenceEnabled,
         effectiveBiometricEnabled:
-          biometricPreferenceEnabled && biometricAvailability.enrolled,
+          biometricPreferenceEnabled &&
+          this.canUseBiometricEnrollment(biometricAvailability),
         isSessionValid: credential !== null && (await this.isSessionValid()),
         needsSetup: credential === null,
       };
@@ -325,8 +326,7 @@ class StorageBackedDeviceAuthController implements DeviceAuthController {
     const availability = await this.getBiometricAvailability();
     const generation = await this.runInScope(async () => {
       const credential = await this.readCredential();
-      return availability.hardwareSupported &&
-        availability.enrolled &&
+      return this.canUseBiometricEnrollment(availability) &&
         credential?.biometricPreferenceEnabled
         ? this.scope.biometricGeneration
         : null;
@@ -399,7 +399,7 @@ class StorageBackedDeviceAuthController implements DeviceAuthController {
         return reauthenticationRequired();
       }
 
-      if (!availability.enrolled) {
+      if (!this.canUseBiometricEnrollment(availability)) {
         await this.writeBiometricPreference(credential, true);
         return { status: "success" } as const;
       }
@@ -640,6 +640,17 @@ class StorageBackedDeviceAuthController implements DeviceAuthController {
   private async readCredential(): Promise<StoredCredential | null> {
     const value = await this.options.storage.getItem(this.credentialKey());
     return value ? (JSON.parse(value) as StoredCredential) : null;
+  }
+
+  private canUseBiometricEnrollment(
+    availability: BiometricAvailability
+  ): boolean {
+    return (
+      availability.hardwareSupported &&
+      availability.enrolled &&
+      (availability.androidEnrolledLevel !== "weak" ||
+        this.config.biometrics.androidSecurityLevel === "weak")
+    );
   }
 
   private getBiometricAvailability(): Promise<BiometricAvailability> {

@@ -38,8 +38,10 @@ const supportedButNotEnrolledBiometrics = (): BiometricDriver => ({
 });
 
 const enrolledBiometrics = ({
+  getAndroidEnrolledLevel,
   success,
 }: {
+  getAndroidEnrolledLevel?: () => "weak" | "strong";
   success: boolean;
 }): BiometricDriver & {
   authenticateCalls: {
@@ -61,7 +63,9 @@ const enrolledBiometrics = ({
     },
     authenticateCalls,
     getAvailability() {
+      const androidEnrolledLevel = getAndroidEnrolledLevel?.();
       return Promise.resolve({
+        ...(androidEnrolledLevel === undefined ? {} : { androidEnrolledLevel }),
         enrolled: true,
         hardwareSupported: true,
         reason: "available",
@@ -164,6 +168,89 @@ describe("biometric preference", () => {
     });
   });
 
+  it("retains Android opt-in while weak enrollment falls short of the strong policy", async () => {
+    const biometrics = enrolledBiometrics({
+      getAndroidEnrolledLevel: () => "weak",
+      success: true,
+    });
+    const controller = createDeviceAuthController(
+      { biometrics: { requireAuthToDisable: true }, pinLength: 4 },
+      {
+        biometrics,
+        randomBytes: fixedRandomBytes,
+        storage: createMemoryDeviceAuthStorage(),
+        verifierIterations: 10,
+      }
+    );
+    await controller.setupPin({ confirmation: "1234", pin: "1234" });
+
+    await expect(controller.setBiometricEnabled(true)).resolves.toMatchObject({
+      error: { code: "reauthentication_required" },
+      status: "error",
+    });
+    await controller.authenticateWithPin("1234");
+    await expect(controller.setBiometricEnabled(true)).resolves.toStrictEqual({
+      status: "success",
+    });
+    await controller.lock();
+    await expect(controller.setBiometricEnabled(false)).resolves.toMatchObject({
+      error: { code: "reauthentication_required" },
+      status: "error",
+    });
+    await expect(controller.getState()).resolves.toMatchObject({
+      biometricAvailability: { androidEnrolledLevel: "weak", enrolled: true },
+      biometricPreferenceEnabled: true,
+      effectiveBiometricEnabled: false,
+    });
+    expect(biometrics.authenticateCalls).toHaveLength(0);
+  });
+
+  it("keeps PIN available until Android enrollment meets the strong policy", async () => {
+    let level: "weak" | "strong" = "weak";
+    const biometrics = enrolledBiometrics({
+      getAndroidEnrolledLevel: () => level,
+      success: true,
+    });
+    const controller = createDeviceAuthController(
+      { biometrics: { defaultEnabled: true }, pinLength: 4 },
+      {
+        biometrics,
+        randomBytes: fixedRandomBytes,
+        storage: createMemoryDeviceAuthStorage(),
+        verifierIterations: 10,
+      }
+    );
+    await controller.setupPin({ confirmation: "1234", pin: "1234" });
+
+    await expect(
+      controller.authenticateWithBiometrics()
+    ).resolves.toMatchObject({
+      error: { code: "biometric_unavailable" },
+      status: "error",
+    });
+    await expect(controller.authenticateWithPin("1234")).resolves.toStrictEqual(
+      {
+        method: "pin",
+        status: "success",
+      }
+    );
+
+    level = "strong";
+    await expect(controller.getState()).resolves.toMatchObject({
+      biometricPreferenceEnabled: true,
+      effectiveBiometricEnabled: true,
+    });
+    await expect(
+      controller.authenticateWithBiometrics()
+    ).resolves.toStrictEqual({
+      method: "biometric",
+      status: "success",
+    });
+    expect(biometrics.authenticateCalls).toStrictEqual([
+      { androidSecurityLevel: "strong", disableDeviceFallback: true },
+    ]);
+  });
+
   it("can disable biometrics and treats a failed enrolled prompt as cancelled", async () => {
     const controller = createDeviceAuthController(
       { pinLength: 4 },
@@ -192,7 +279,10 @@ describe("biometric preference", () => {
   });
 
   it("authenticates with enabled biometrics and refreshes the local session", async () => {
-    const biometrics = enrolledBiometrics({ success: true });
+    const biometrics = enrolledBiometrics({
+      getAndroidEnrolledLevel: () => "weak",
+      success: true,
+    });
     const controller = createDeviceAuthController(
       {
         biometrics: {
