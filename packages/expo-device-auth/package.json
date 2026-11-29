@@ -40,6 +40,7 @@
     "@react-native/js-polyfills": "^0.88.1",
     "@testing-library/react-native": "^14.1.0",
     "@types/jest": "^30.0.0",
+    "@types/node": "^26.6.6",
     "@types/react": "^19.3.3",
     "@typescript/native": "npm:typescript@^7.0.2",
     "expo": "^58.0.26",
