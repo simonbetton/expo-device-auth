@@ -152,6 +152,12 @@ The default iOS adapter stores PIN credentials and persisted sessions with devic
 
 Forgot PIN recovery belongs to the host app. After the host verifies identity, call `resetDeviceAuth()` to clear local credentials and set up a new PIN.
 
+## Changing PIN length
+
+The configured `pinLength` applies when setting up or replacing a PIN. The built-in authentication prompt uses the enrolled PIN’s length. If an existing record predates length metadata, the prompt starts with the configured length and offers the other supported length.
+
+For a custom change PIN route, read `getState()` before rendering `ChangePinScreen`. Pass `state.configuredPinLength` as `currentPinLength` and your new policy as `pinLength`. A numeric value sets the current-PIN keypad length. Pass `null` to let users choose their legacy length. Omit `currentPinLength` if your controller does not provide enrollment metadata and you want both steps to use `pinLength`.
+
 ## Testing
 
 The package is built with TDD and has enforced Jest coverage thresholds:

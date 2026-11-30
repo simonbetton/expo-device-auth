@@ -53,6 +53,8 @@ export interface PinEntryScreenProps {
   title?: string;
   onSubmit: (pin: string) => void | Promise<void>;
   onForgotPin?: () => void | Promise<void>;
+  /** Shows an alternate-length button for an existing PIN when provided. */
+  onPinLengthChange?: (pinLength: PinLength) => void;
   styles?: PinEntryStyles;
   slots?: PinEntrySlots;
 }
@@ -79,7 +81,7 @@ const defaultStyles = StyleSheet.create({
     gap: 12,
     marginBottom: 32,
   },
-  forgotPin: {
+  actionText: {
     color: "#375dfb",
     fontSize: 15,
     marginTop: 28,
@@ -142,10 +144,14 @@ export const PinEntryScreen = ({
   title = "Enter PIN",
   onSubmit,
   onForgotPin,
+  onPinLengthChange,
   styles: styleOverrides,
   slots,
 }: PinEntryScreenProps) => {
   const [digits, setDigits] = useState("");
+  const alternatePinLength = pinLength === 4 ? 6 : 4;
+  const alternatePinLabel = `Use a ${alternatePinLength}-digit PIN`;
+  const pinComplete = digits.length === pinLength;
   const input = useRef<{
     digits: string;
     pending: boolean;
@@ -216,6 +222,15 @@ export const PinEntryScreen = ({
     }
   };
 
+  const changePinLength = () => {
+    const { current } = input;
+    if (onPinLengthChange && !current.disposed && !current.pending) {
+      current.digits = "";
+      setDigits("");
+      onPinLengthChange(alternatePinLength);
+    }
+  };
+
   return (
     <View style={[defaultStyles.container, styleOverrides?.container]}>
       <Text style={[defaultStyles.title, styleOverrides?.title]}>{title}</Text>
@@ -261,11 +276,23 @@ export const PinEntryScreen = ({
           {...(styleOverrides === undefined ? {} : { styles: styleOverrides })}
         />
       </View>
+      {onPinLengthChange ? (
+        <Pressable
+          accessible
+          accessibilityLabel={alternatePinLabel}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: pinComplete }}
+          disabled={pinComplete}
+          onPress={changePinLength}
+        >
+          <Text style={defaultStyles.actionText}>{alternatePinLabel}</Text>
+        </Pressable>
+      ) : null}
       {onForgotPin
         ? (slots?.ForgotPin?.({ onPress: onForgotPin }) ?? (
             <Pressable accessibilityRole="button" onPress={onForgotPin}>
               <Text
-                style={[defaultStyles.forgotPin, styleOverrides?.forgotPin]}
+                style={[defaultStyles.actionText, styleOverrides?.forgotPin]}
               >
                 Forgot PIN
               </Text>

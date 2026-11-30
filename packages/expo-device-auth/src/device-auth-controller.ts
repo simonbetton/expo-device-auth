@@ -7,6 +7,7 @@ import type {
   DeviceAuthConfig,
   DeviceAuthState,
   NormalizedDeviceAuthConfig,
+  PinLength,
   PreferenceResult,
   SetupPinResult,
 } from "./types";
@@ -14,6 +15,7 @@ import type {
 interface StoredCredential {
   version: 1;
   verifier: PinVerifier;
+  pinLength?: PinLength;
   biometricPreferenceEnabled: boolean;
   failedAttempts: number;
   lockoutLevel: number;
@@ -80,6 +82,9 @@ export interface DeviceAuthController {
   lock: () => Promise<void>;
   resetDeviceAuth: () => Promise<void>;
 }
+
+const supportedPinLength = (length: number | undefined): PinLength | null =>
+  length === 4 || length === 6 ? length : null;
 
 const pinMismatchResult = (): AuthResult => ({
   error: {
@@ -178,6 +183,9 @@ class StorageBackedDeviceAuthController implements DeviceAuthController {
       return {
         biometricAvailability,
         biometricPreferenceEnabled,
+        ...(credential === null
+          ? {}
+          : { configuredPinLength: supportedPinLength(credential.pinLength) }),
         effectiveBiometricEnabled:
           biometricPreferenceEnabled &&
           this.canUseBiometricEnrollment(biometricAvailability),
@@ -277,6 +285,7 @@ class StorageBackedDeviceAuthController implements DeviceAuthController {
       biometricPreferenceEnabled,
       failedAttempts: 0,
       lockoutLevel: existingCredential?.lockoutLevel ?? 0,
+      pinLength: this.config.pinLength,
       verifier,
       version: 1,
     });
@@ -537,9 +546,13 @@ class StorageBackedDeviceAuthController implements DeviceAuthController {
       return { status: "cancelled" };
     }
 
+    const pinLength =
+      supportedPinLength(credential.pinLength) ??
+      supportedPinLength(pin.length);
     await this.writeCredential({
       ...credential,
       failedAttempts: 0,
+      ...(pinLength === null ? {} : { pinLength }),
     });
     return (await this.startSession(cancelled))
       ? { method: "pin", status: "success" }
