@@ -14,6 +14,7 @@ import { DeviceAuthProvider, useDeviceAuth } from "../device-auth-provider";
 import type { DeviceAuthHandle } from "../device-auth-provider";
 import { deferred, mockFn } from "../test-support/jest-mocks";
 import { AppStateMock } from "../test-support/react-native-mock";
+import type { AuthResult, DeviceAuthConfig } from "../types";
 
 jest.mock<Partial<typeof SecureStore>>("expo-secure-store", () => ({
   deleteItemAsync: jest.fn<typeof SecureStore.deleteItemAsync>(),
@@ -588,7 +589,7 @@ describe("deviceAuthProvider", () => {
     await expect(pending).resolves.toStrictEqual({ status: "cancelled" });
   });
 
-  it("settles the open prompt on provider unmount", async () => {
+  it("settles the open prompt and retires the handle on provider unmount", async () => {
     const controller = createDeviceAuthController(
       { pinLength: 4 },
       {
@@ -604,11 +605,15 @@ describe("deviceAuthProvider", () => {
         <Text>Ready</Text>
       </DeviceAuthProvider>
     );
-    const pending = ref.current?.authenticate();
+    const { current: handle } = ref;
+    const pending = handle?.authenticate();
     await waitFor(() => expect(screen.getByText("Enter PIN")).toBeTruthy());
     await screen.unmount();
 
     await expect(pending).resolves.toStrictEqual({ status: "cancelled" });
+    await expect(handle?.authenticate()).resolves.toStrictEqual({
+      status: "cancelled",
+    });
   });
 
   it("cancels a PIN check in progress without reopening a session", async () => {
@@ -698,6 +703,82 @@ describe("deviceAuthProvider", () => {
     });
   });
 
+  it("preserves an active prompt and memory session across equivalent configs", async () => {
+    const ref = React.createRef<DeviceAuthHandle>();
+    const options = {
+      biometrics: enrolledBiometrics({ success: true }),
+      randomBytes: fixedRandomBytes,
+      storage: createMemoryDeviceAuthStorage(),
+      verifierIterations: 10,
+    };
+    const provider = (config: DeviceAuthConfig) => (
+      <DeviceAuthProvider {...options} config={config} ref={ref}>
+        <Text>Ready</Text>
+      </DeviceAuthProvider>
+    );
+    const screen = await render(provider({ pinLength: 4 }));
+    await ref.current?.setupPin({ confirmation: "1234", pin: "1234" });
+    const pending = ref.current?.authenticate();
+    await waitFor(() => expect(screen.getByText("Enter PIN")).toBeTruthy());
+
+    await screen.rerender(
+      provider({
+        biometrics: {
+          androidSecurityLevel: "strong",
+          defaultEnabled: false,
+          requireAuthToDisable: false,
+        },
+        pinAttempts: {
+          attemptsPerStep: 5,
+          lockoutsMs: [30_000, 300_000, 900_000],
+        },
+        pinLength: 4,
+        scopeKey: "default",
+        session: { persistAcrossRestarts: false, timeoutMs: 300_000 },
+      })
+    );
+
+    await enterPin(screen, "1234");
+    await expect(pending).resolves.toStrictEqual({
+      method: "pin",
+      status: "success",
+    });
+
+    await screen.rerender(provider({ pinLength: 4 }));
+    await expect(ref.current?.authenticate()).resolves.toStrictEqual({
+      method: "session",
+      status: "success",
+    });
+  });
+
+  it("replaces the controller when the lockout schedule order changes", async () => {
+    const ref = React.createRef<DeviceAuthHandle>();
+    const options = {
+      biometrics: enrolledBiometrics({ success: true }),
+      randomBytes: fixedRandomBytes,
+      storage: createMemoryDeviceAuthStorage(),
+      verifierIterations: 10,
+    };
+    const provider = (lockoutsMs: number[]) => (
+      <DeviceAuthProvider
+        {...options}
+        config={{ pinAttempts: { lockoutsMs }, pinLength: 4 }}
+        ref={ref}
+      >
+        <Text>Ready</Text>
+      </DeviceAuthProvider>
+    );
+    const screen = await render(provider([1000, 2000]));
+    await ref.current?.setupPin({ confirmation: "1234", pin: "1234" });
+    const pending = ref.current?.authenticate();
+    await waitFor(() => expect(screen.getByText("Enter PIN")).toBeTruthy());
+
+    await screen.rerender(provider([2000, 1000]));
+
+    await expect(pending).resolves.toStrictEqual({ status: "cancelled" });
+    expect(screen.queryByText("Enter PIN")).toBeNull();
+  });
+
   it("cancels a prompt from the old controller and locks the replacement on background", async () => {
     const options = {
       randomBytes: fixedRandomBytes,
@@ -738,6 +819,97 @@ describe("deviceAuthProvider", () => {
     AppStateMock.emit("background");
     await expect(second.getState()).resolves.toMatchObject({
       isSessionValid: false,
+    });
+  });
+
+  it("retires handles across controller switches and reuse", async () => {
+    const options = {
+      randomBytes: fixedRandomBytes,
+      storage: createMemoryDeviceAuthStorage(),
+      verifierIterations: 10,
+    };
+    const first = createDeviceAuthController(
+      { pinLength: 4, scopeKey: "first" },
+      options
+    );
+    const second = createDeviceAuthController(
+      { pinLength: 4, scopeKey: "second" },
+      options
+    );
+    await first.setupPin({ confirmation: "1234", pin: "1234" });
+    await second.setupPin({ confirmation: "1234", pin: "1234" });
+    const ref = React.createRef<DeviceAuthHandle>();
+    const provider = (controller: typeof first) => (
+      <DeviceAuthProvider controller={controller} ref={ref}>
+        <Text>Ready</Text>
+      </DeviceAuthProvider>
+    );
+    const screen = await render(provider(first));
+    const { current: retired } = ref;
+    await screen.rerender(provider(second));
+
+    const { current: secondHandle } = ref;
+    const secondPrompt = secondHandle?.authenticate({ title: "Second PIN" });
+    await screen.findByText("Second PIN");
+    await expect(retired?.authenticate()).resolves.toStrictEqual({
+      status: "cancelled",
+    });
+    await expect(retired?.lock()).rejects.toThrow(
+      "DeviceAuthProvider handle is no longer active"
+    );
+    await enterPin(screen, "1234");
+    const secondResult = await secondPrompt;
+
+    await screen.rerender(provider(first));
+    const firstPrompt = ref.current?.reauthenticate({ title: "First PIN" });
+    await screen.findByText("First PIN");
+    await expect(retired?.reauthenticate()).resolves.toStrictEqual({
+      status: "cancelled",
+    });
+    await expect(retired?.resetDeviceAuth()).rejects.toThrow(
+      "DeviceAuthProvider handle is no longer active"
+    );
+    await enterPin(screen, "1234");
+    const firstResult = await firstPrompt;
+    expect({ firstResult, secondResult }).toStrictEqual({
+      firstResult: { method: "pin", status: "success" },
+      secondResult: { method: "pin", status: "success" },
+    });
+  });
+
+  it("accepts authentication from a mounting consumer in Strict Mode", async () => {
+    const controller = createDeviceAuthController(
+      { pinLength: 4 },
+      {
+        randomBytes: fixedRandomBytes,
+        storage: createMemoryDeviceAuthStorage(),
+        verifierIterations: 10,
+      }
+    );
+    await controller.setupPin({ confirmation: "1234", pin: "1234" });
+    await controller.authenticateWithPin("1234");
+    const results: Promise<AuthResult>[] = [];
+    const MountAuthentication = () => {
+      const { authenticate } = useDeviceAuth();
+      React.useLayoutEffect(() => {
+        results.push(authenticate());
+      }, [authenticate]);
+      return null;
+    };
+
+    await render(
+      <React.StrictMode>
+        <DeviceAuthProvider controller={controller}>
+          <MountAuthentication />
+        </DeviceAuthProvider>
+      </React.StrictMode>
+    );
+
+    expect(results).toHaveLength(2);
+    await expect(results[0]).resolves.toStrictEqual({ status: "cancelled" });
+    await expect(results[1]).resolves.toStrictEqual({
+      method: "session",
+      status: "success",
     });
   });
 

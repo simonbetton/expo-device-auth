@@ -4,6 +4,7 @@ import React, {
   useContext,
   useRef,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useState,
 } from "react";
@@ -16,6 +17,7 @@ import {
   View,
 } from "react-native";
 
+import { normalizeDeviceAuthConfig } from "./config";
 import { createDeviceAuthController } from "./device-auth-controller";
 import type {
   BiometricDriver,
@@ -30,7 +32,12 @@ import {
 } from "./expo-adapters";
 import { PinEntryScreen } from "./pin-entry-screen";
 import type { PinEntrySlots, PinEntryStyles } from "./pin-entry-screen";
-import type { AuthResult, DeviceAuthConfig, PinLength } from "./types";
+import type {
+  AuthResult,
+  DeviceAuthConfig,
+  NormalizedDeviceAuthConfig,
+  PinLength,
+} from "./types";
 import { useMountEffect } from "./use-mount-effect";
 
 export interface DeviceAuthPromptOptions {
@@ -60,8 +67,15 @@ export interface DeviceAuthProviderProps {
 
 type PromptMode = "authenticate" | "reauthenticate";
 
-interface AuthRequest {
+interface PromptOwner {
   controller: DeviceAuthController;
+  activate: () => void;
+  isRetired: () => boolean;
+  retire: () => void;
+}
+
+interface AuthRequest {
+  owner: PromptOwner;
   abort: AbortController;
   resolve: (result: AuthResult) => void;
   reject: (error: unknown) => void;
@@ -73,7 +87,23 @@ interface ActivePrompt {
   title: string;
 }
 
-const createAuthRequest = (controller: DeviceAuthController) => {
+const createPromptOwner = (controller: DeviceAuthController): PromptOwner => {
+  let retired = false;
+  return {
+    activate() {
+      retired = false;
+    },
+    controller,
+    isRetired() {
+      return retired;
+    },
+    retire() {
+      retired = true;
+    },
+  };
+};
+
+const createAuthRequest = (owner: PromptOwner) => {
   let resolveRequest!: AuthRequest["resolve"];
   let rejectRequest!: AuthRequest["reject"];
   // eslint-disable-next-line promise/avoid-new -- React Native Hermes does not yet provide Promise.withResolvers.
@@ -85,7 +115,7 @@ const createAuthRequest = (controller: DeviceAuthController) => {
     promise,
     request: {
       abort: new AbortController(),
-      controller,
+      owner,
       reject: rejectRequest,
       resolve: resolveRequest,
     },
@@ -161,8 +191,21 @@ const BackgroundLock = ({ onBackground }: { onBackground: () => void }) => {
   return null;
 };
 
-const PromptLifetime = ({ onDispose }: { onDispose: () => void }) => {
-  useMountEffect(() => onDispose);
+const PromptLifetime = ({
+  owner,
+  onDispose,
+}: {
+  owner: PromptOwner;
+  onDispose: () => void;
+}) => {
+  // Retire the old owner in the commit before consumers run layout effects.
+  useLayoutEffect(() => {
+    owner.activate();
+    return () => {
+      owner.retire();
+      onDispose();
+    };
+  }, [owner, onDispose]);
   return null;
 };
 
@@ -200,19 +243,26 @@ export const DeviceAuthProvider = React.forwardRef<
     },
     ref
   ) => {
+    // Normalization gives defaults and lockout arrays a stable representation.
+    const configKey = providedController
+      ? ""
+      : JSON.stringify(normalizeDeviceAuthConfig(requiredConfig(config)));
     const controller = useMemo(
       () =>
         providedController ??
-        createDeviceAuthController(requiredConfig(config), {
-          biometrics: biometrics ?? createExpoBiometricDriver(),
-          pinHashDriver: createQuickCryptoPinHashDriver(),
-          randomBytes: randomBytes ?? createQuickCryptoRandomBytes(),
-          storage: storage ?? createExpoSecureStoreStorage(),
-          ...(verifierIterations === undefined ? {} : { verifierIterations }),
-        }),
+        createDeviceAuthController(
+          JSON.parse(configKey) as NormalizedDeviceAuthConfig,
+          {
+            biometrics: biometrics ?? createExpoBiometricDriver(),
+            pinHashDriver: createQuickCryptoPinHashDriver(),
+            randomBytes: randomBytes ?? createQuickCryptoRandomBytes(),
+            storage: storage ?? createExpoSecureStoreStorage(),
+            ...(verifierIterations === undefined ? {} : { verifierIterations }),
+          }
+        ),
       [
         biometrics,
-        config,
+        configKey,
         providedController,
         randomBytes,
         storage,
@@ -220,6 +270,11 @@ export const DeviceAuthProvider = React.forwardRef<
       ]
     );
     const resolvedPinLength = pinLength ?? config?.pinLength ?? 4;
+    // Each activation gets an owner, even when switching back to a prior controller.
+    const owner = useMemo<PromptOwner>(
+      () => createPromptOwner(controller),
+      [controller]
+    );
     const currentRequest = useRef<AuthRequest | null>(null);
     const [activePrompt, setActivePrompt] = useState<ActivePrompt | null>(null);
     const [promptMessage, setPromptMessage] = useState<string | null>(null);
@@ -248,41 +303,27 @@ export const DeviceAuthProvider = React.forwardRef<
 
     const cancelPrompt = useCallback(() => {
       const request = currentRequest.current;
-      if (request) {
+      if (request?.owner === owner) {
         request.abort.abort();
         finishRequest(request, () => request.resolve({ status: "cancelled" }));
       }
-    }, [finishRequest]);
-
-    const disposeRequests = () => {
-      const request = currentRequest.current;
-      if (request?.controller === controller) {
-        currentRequest.current = null;
-        request.abort.abort();
-        request.resolve({ status: "cancelled" });
-      }
-      setActivePrompt((prompt) =>
-        prompt?.request.controller === controller ? null : prompt
-      );
-    };
+    }, [finishRequest, owner]);
 
     const requestAuth = useCallback(
       (
         mode: PromptMode,
         options: DeviceAuthPromptOptions
       ): Promise<AuthResult> => {
-        if (currentRequest.current?.controller === controller) {
+        if (owner.isRetired() || currentRequest.current) {
           return Promise.resolve({ status: "cancelled" });
         }
-        currentRequest.current?.abort.abort();
-        currentRequest.current?.resolve({ status: "cancelled" });
-        const { promise, request } = createAuthRequest(controller);
+        const { promise, request } = createAuthRequest(owner);
         currentRequest.current = request;
         const { signal } = request.abort;
 
         const begin = async () => {
           try {
-            const state = await controller.getState();
+            const state = await owner.controller.getState();
             if (signal.aborted) {
               return;
             }
@@ -299,8 +340,8 @@ export const DeviceAuthProvider = React.forwardRef<
             if (state.effectiveBiometricEnabled) {
               const result =
                 mode === "reauthenticate"
-                  ? await controller.reauthenticateWithBiometrics(signal)
-                  : await controller.authenticateWithBiometrics(signal);
+                  ? await owner.controller.reauthenticateWithBiometrics(signal)
+                  : await owner.controller.authenticateWithBiometrics(signal);
               if (result.status === "success") {
                 finishRequest(request, () => request.resolve(result));
                 return;
@@ -325,11 +366,11 @@ export const DeviceAuthProvider = React.forwardRef<
         void begin();
         return promise;
       },
-      [controller, finishRequest]
+      [finishRequest, owner]
     );
 
     const visiblePrompt =
-      activePrompt?.request.controller === controller ? activePrompt : null;
+      activePrompt?.request.owner === owner ? activePrompt : null;
 
     const submitPromptPin = async (pin: string): Promise<void> => {
       if (!activePrompt || currentRequest.current !== activePrompt.request) {
@@ -360,17 +401,22 @@ export const DeviceAuthProvider = React.forwardRef<
     };
 
     const openRecovery = useCallback(async () => {
-      cancelPrompt();
-      await onForgotPin?.();
-    }, [cancelPrompt, onForgotPin]);
+      if (!owner.isRetired()) {
+        cancelPrompt();
+        await onForgotPin?.();
+      }
+    }, [cancelPrompt, onForgotPin, owner]);
 
     const lockOnBackgroundNow = useCallback(() => {
+      if (owner.isRetired()) {
+        return;
+      }
       cancelPrompt();
       // The controller revokes the in-process session even if storage rejects deletion.
       void controller.lock().catch(() => {
         /* The in-process session was revoked. */
       });
-    }, [cancelPrompt, controller]);
+    }, [cancelPrompt, controller, owner]);
 
     const handle = useMemo<DeviceAuthHandle>(
       () => ({
@@ -382,6 +428,11 @@ export const DeviceAuthProvider = React.forwardRef<
         changePin: (input) => controller.changePin(input),
         getState: () => controller.getState(),
         lock: () => {
+          if (owner.isRetired()) {
+            return Promise.reject(
+              new Error("DeviceAuthProvider handle is no longer active")
+            );
+          }
           cancelPrompt();
           return controller.lock();
         },
@@ -392,6 +443,11 @@ export const DeviceAuthProvider = React.forwardRef<
         reauthenticateWithPin: (pin, signal) =>
           controller.reauthenticateWithPin(pin, signal),
         resetDeviceAuth: () => {
+          if (owner.isRetired()) {
+            return Promise.reject(
+              new Error("DeviceAuthProvider handle is no longer active")
+            );
+          }
           cancelPrompt();
           return controller.resetDeviceAuth();
         },
@@ -399,7 +455,7 @@ export const DeviceAuthProvider = React.forwardRef<
           controller.setBiometricEnabled(enabled),
         setupPin: (input) => controller.setupPin(input),
       }),
-      [cancelPrompt, controller, requestAuth]
+      [cancelPrompt, controller, owner, requestAuth]
     );
 
     useImperativeHandle(ref, () => handle, [handle]);
@@ -408,11 +464,12 @@ export const DeviceAuthProvider = React.forwardRef<
       <DeviceAuthContext.Provider value={handle}>
         <PromptLifetime
           key={controllerKey(controller)}
-          onDispose={disposeRequests}
+          owner={owner}
+          onDispose={cancelPrompt}
         />
         {lockOnBackground ? (
           <BackgroundLock
-            key={controllerKey(controller)}
+            key={`background-${controllerKey(controller)}`}
             onBackground={lockOnBackgroundNow}
           />
         ) : null}
