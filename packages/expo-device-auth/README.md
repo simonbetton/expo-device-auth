@@ -104,7 +104,7 @@ function SensitiveActionButton() {
 - `reauthenticate(options?)`: always prompts, even during a valid local session.
 - `setBiometricEnabled(enabled)`: manages biometric preference.
 - `setupPin({ pin, confirmation })`
-- `changePin({ pin, confirmation })`: requires fresh local authentication first.
+- `changePin({ pin, confirmation })`: requires a valid device-auth session and clears it on success.
 - `authenticateWithPin(pin)`
 - `reauthenticateWithPin(pin)`
 - `authenticateWithBiometrics()`
@@ -118,6 +118,31 @@ Screens:
 - `PinAuthScreen`
 - `ChangePinScreen`
 - `PinEntryScreen`
+
+### Require fresh authentication for a PIN change
+
+If your app requires a fresh prompt for each PIN change, call `reauthenticate()` and check its result before changing the PIN.
+
+```tsx
+import { useDeviceAuth } from "expo-device-auth";
+
+export function useChangePin() {
+  const deviceAuth = useDeviceAuth();
+
+  return async (pin: string, confirmation: string) => {
+    const auth = await deviceAuth.reauthenticate({
+      title: "Confirm PIN change",
+    });
+    if (auth.status !== "success") {
+      return auth;
+    }
+
+    return deviceAuth.changePin({ pin, confirmation });
+  };
+}
+```
+
+The example app uses `reauthenticateWithPin()` in `ChangePinScreen` to check the current PIN before asking for the new one.
 
 ## Security Model
 
