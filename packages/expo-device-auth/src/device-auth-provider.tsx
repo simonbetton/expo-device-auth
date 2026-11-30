@@ -85,6 +85,8 @@ interface ActivePrompt {
   request: AuthRequest;
   mode: PromptMode;
   title: string;
+  configuredPinLength: PinLength | null | undefined;
+  legacyPinLength?: PinLength;
 }
 
 const createPromptOwner = (controller: DeviceAuthController): PromptOwner => {
@@ -351,6 +353,7 @@ export const DeviceAuthProvider = React.forwardRef<
               setPromptMessage(options.message ?? null);
               setPromptResetKey((value) => value + 1);
               setActivePrompt({
+                configuredPinLength: state.configuredPinLength,
                 mode,
                 request,
                 title: options.title ?? "Enter PIN",
@@ -489,9 +492,24 @@ export const DeviceAuthProvider = React.forwardRef<
               {visiblePrompt ? (
                 <PinEntryScreen
                   key={promptResetKey}
-                  pinLength={resolvedPinLength}
+                  pinLength={
+                    visiblePrompt.configuredPinLength ??
+                    visiblePrompt.legacyPinLength ??
+                    resolvedPinLength
+                  }
                   title={visiblePrompt.title}
                   onSubmit={submitPromptPin}
+                  {...(visiblePrompt.configuredPinLength === null
+                    ? {
+                        onPinLengthChange: (legacyPinLength: PinLength) => {
+                          setActivePrompt((prompt) =>
+                            prompt?.request === visiblePrompt.request
+                              ? { ...prompt, legacyPinLength }
+                              : prompt
+                          );
+                        },
+                      }
+                    : {})}
                   {...(onForgotPin === undefined
                     ? {}
                     : { onForgotPin: openRecovery })}

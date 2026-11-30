@@ -21,12 +21,13 @@ Verification used the same Jest regressions against an archive of the baseline a
 
 [controller](../packages/expo-device-auth/src/device-auth-controller.ts), [PIN verifier](../packages/expo-device-auth/src/pin-verifier.ts), [configuration](../packages/expo-device-auth/src/config.ts).
 
-Implicit states are **absent**, **configured and accepting PINs**, and **configured with PIN checks blocked until a deadline**. The configured record carries the versioned verifier, preference, attempt count, lockout level and optional deadline. The verifier can be legacy salted SHA-256 or PBKDF2-HMAC-SHA256. Setup/change write PBKDF2. A successful verification keeps the original verifier format.
+Implicit states are **absent**, **configured and accepting PINs**, and **configured with PIN checks blocked until a deadline**. The configured record carries the versioned verifier, preference, attempt count, lockout level and optional deadline. Setup and change also record the enrolled PIN length as metadata. The verifier can be legacy salted SHA-256 or PBKDF2-HMAC-SHA256. Setup/change write PBKDF2. A successful verification keeps the original verifier format.
 
 Invariants
 
 - A configured scope has one verifier. Setup only writes when the scope is absent. A PIN change requires a configured scope and a valid current session at the post-hash authorization check.
 - Only complete serialized PIN checks update the failure count. Reaching the threshold resets the step count and increments the level. The final configured duration repeats for all later levels. Correct PIN clears the failure count, and changing PIN preserves the existing lockout level and deadline. Reset clears them.
+- A successful PIN verification learns the length for a legacy record. The configured length governs new PINs, and existing PIN entry uses enrolled length when available. The provider and explicitly configured change screens allow a user to switch lengths for legacy credentials before submitting.
 - A cancelled attempt that finished comparing a wrong PIN still counts toward lockout. Cancellation never grants a session.
 - Lockout restricts PIN verification. A valid cached session or successful enabled biometric check can still authenticate.
 - Policy requires a positive integer attempts threshold, a nonempty ladder of finite positive durations, and a finite positive session duration or memory-only `"infinite"`.
@@ -127,7 +128,8 @@ The keypad's implicit phases are editing, full and queued, and submitting. Scree
 | Machine | From | Event and guard | Next state |
 | --- | --- | --- | --- |
 | Keypad | Editing | Digit or backspace | Edit digits and dots together. At configured length queue one submission after paint. |
-| Keypad | Queued or submitting | Digit or backspace | Keep the submitted value until the callback settles |
+| Keypad | Editing a legacy PIN | Select alternate length | Clear the entered digits and use the selected length |
+| Keypad | Queued or submitting | Digit, backspace or alternate length | Keep the submitted value until the callback settles |
 | Keypad | Queued | Unmount before dispatch | Drop the callback |
 | Keypad | Submitting | Callback settles | Full and editable if still mounted. Rejection clears digits. Parent may replace the keypad. |
 | PIN auth screen | Enter PIN | Mismatch or controller exception | Show retry message and clear keypad |
@@ -135,7 +137,7 @@ The keypad's implicit phases are editing, full and queued, and submitting. Scree
 | Setup | Create | Full PIN | Confirm with candidate |
 | Setup | Confirm | Mismatch or failed save | Create with feedback |
 | Setup | Confirm | Match and successful save | Completed |
-| Change | Current | Valid verification | Enter new PIN |
+| Change | Current | Valid verification using enrolled or selected legacy length | Enter new PIN using configured length |
 | Change | Current | Mismatch, lockout, cancellation, missing PIN or verification error | Stay on current with outcome-specific feedback |
 | Change | New | Full PIN | Confirm with candidate |
 | Change | Confirm | Mismatch | Return to new PIN with feedback |

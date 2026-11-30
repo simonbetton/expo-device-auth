@@ -1,10 +1,10 @@
 import { describe, expect, it } from "@jest/globals";
-import { fireEvent, render, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
 import React from "react";
 import { Text } from "react-native";
 
 import { ChangePinScreen, PinSetupScreen } from "../pin-flow-screens";
-import { mockFn } from "../test-support/jest-mocks";
+import { deferred, mockFn } from "../test-support/jest-mocks";
 import type { AuthResult, SetupPinResult } from "../types";
 
 const enterPin = async (
@@ -65,6 +65,64 @@ describe("pIN flow screens", () => {
     await waitFor(() => expect(screen.getByText("PIN set up")).toBeTruthy());
     expect(screen.queryByText("Confirm PIN")).toBeNull();
     expect(onComplete).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the enrolled length for current PIN and the policy length for the replacement", async () => {
+    const onVerifyCurrentPin = mockFn((_pin: string): AuthResult => ({
+      method: "pin",
+      status: "success",
+    }));
+    const onComplete = mockFn();
+    const screen = await render(
+      <ChangePinScreen
+        currentPinLength={6}
+        pinLength={4}
+        onVerifyCurrentPin={onVerifyCurrentPin}
+        onComplete={onComplete}
+      />
+    );
+
+    await enterPin(screen, "123456");
+    await screen.findByText("New PIN");
+    await enterPin(screen, "9876");
+    await screen.findByText("Confirm PIN");
+    await enterPin(screen, "9876");
+    await screen.findByText("PIN changed");
+
+    expect(onVerifyCurrentPin.mock.calls).toStrictEqual([["123456"]]);
+    expect(onComplete.mock.calls).toStrictEqual([["9876"]]);
+  });
+
+  it("keeps an in-flight legacy PIN check when the alternate length is pressed", async () => {
+    const checked = deferred<AuthResult>();
+    const onVerifyCurrentPin = mockFn((_pin: string) => checked.promise);
+    const screen = await render(
+      <ChangePinScreen
+        currentPinLength={null}
+        pinLength={6}
+        onVerifyCurrentPin={onVerifyCurrentPin}
+        onComplete={mockFn()}
+      />
+    );
+
+    await fireEvent.press(screen.getByText("Use a 4-digit PIN"));
+    await enterPin(screen, "1234");
+    await waitFor(() => expect(onVerifyCurrentPin).toHaveBeenCalledTimes(1));
+    const switchLength = screen.getByRole("button", {
+      name: "Use a 6-digit PIN",
+    });
+    expect(switchLength.props.accessibilityState).toStrictEqual({
+      disabled: true,
+    });
+    await fireEvent.press(switchLength);
+    await enterPin(screen, "654321");
+    expect(onVerifyCurrentPin.mock.calls).toStrictEqual([["1234"]]);
+
+    await act(() => {
+      checked.resolve({ method: "pin", status: "success" });
+    });
+    await screen.findByText("New PIN");
+    expect(screen.getAllByLabelText("Empty digit")).toHaveLength(6);
   });
 
   it("returns to current PIN verification after a rejected change", async () => {

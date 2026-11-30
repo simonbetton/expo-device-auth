@@ -12,9 +12,10 @@ import {
 import type { BiometricDriver } from "../device-auth-controller";
 import { DeviceAuthProvider, useDeviceAuth } from "../device-auth-provider";
 import type { DeviceAuthHandle } from "../device-auth-provider";
+import { createPinVerifier } from "../pin-verifier";
 import { deferred, mockFn } from "../test-support/jest-mocks";
 import { AppStateMock } from "../test-support/react-native-mock";
-import type { AuthResult, DeviceAuthConfig } from "../types";
+import type { AuthResult, DeviceAuthConfig, PinLength } from "../types";
 
 jest.mock<Partial<typeof SecureStore>>("expo-secure-store", () => ({
   deleteItemAsync: jest.fn<typeof SecureStore.deleteItemAsync>(),
@@ -698,6 +699,134 @@ describe("deviceAuthProvider", () => {
     await waitFor(() => expect(screen.getByText("Enter PIN")).toBeTruthy());
     await enterPin(screen, "1234");
     await expect(retry).resolves.toStrictEqual({
+      method: "pin",
+      status: "success",
+    });
+  });
+
+  it.each([
+    { enrolledLength: 4, oldPin: "1234", targetLength: 6 },
+    { enrolledLength: 6, oldPin: "123456", targetLength: 4 },
+  ] satisfies {
+    enrolledLength: PinLength;
+    oldPin: string;
+    targetLength: PinLength;
+  }[])(
+    "uses the enrolled $enrolledLength-digit PIN length instead of the prompt fallback",
+    async ({ enrolledLength, oldPin, targetLength }) => {
+      const options = {
+        randomBytes: fixedRandomBytes,
+        storage: createMemoryDeviceAuthStorage(),
+        verifierIterations: 10,
+      };
+      const enrolled = createDeviceAuthController(
+        { pinLength: enrolledLength },
+        options
+      );
+      await enrolled.setupPin({ confirmation: oldPin, pin: oldPin });
+      const config = { pinLength: targetLength };
+      const controller = createDeviceAuthController(config, options);
+      const ref = React.createRef<DeviceAuthHandle>();
+      const screen = await render(
+        <DeviceAuthProvider
+          controller={controller}
+          ref={ref}
+          {...(targetLength === 4 ? {} : { config })}
+        >
+          <Text>Ready</Text>
+        </DeviceAuthProvider>
+      );
+      const pending = ref.current?.authenticate();
+      await screen.findByText("Enter PIN");
+
+      expect(screen.getAllByLabelText("Empty digit")).toHaveLength(
+        enrolledLength
+      );
+      expect(screen.queryByText(/Use a .*digit PIN/u)).toBeNull();
+      await enterPin(screen, oldPin);
+      await expect(pending).resolves.toStrictEqual({
+        method: "pin",
+        status: "success",
+      });
+    }
+  );
+
+  it("lets legacy PIN users change length, clears partial input, and keeps the selection on retry", async () => {
+    const storage = createMemoryDeviceAuthStorage();
+    const verifier = await createPinVerifier("123456", {
+      iterations: 10,
+      randomBytes: fixedRandomBytes,
+    });
+    await storage.setItem(
+      "expo-device-auth.default.credential",
+      JSON.stringify({
+        biometricPreferenceEnabled: false,
+        failedAttempts: 0,
+        lockoutLevel: 0,
+        verifier,
+        version: 1,
+      })
+    );
+    const controller = createDeviceAuthController(
+      { pinLength: 4 },
+      { storage }
+    );
+    const ref = React.createRef<DeviceAuthHandle>();
+    const screen = await render(
+      <DeviceAuthProvider controller={controller} ref={ref}>
+        <Text>Ready</Text>
+      </DeviceAuthProvider>
+    );
+
+    const pending = ref.current?.authenticate();
+    await screen.findByText("Use a 6-digit PIN");
+    await enterPin(screen, "12");
+    await fireEvent.press(screen.getByText("Use a 6-digit PIN"));
+    expect(screen.getAllByLabelText("Empty digit")).toHaveLength(6);
+    await enterPin(screen, "043210");
+    await screen.findByText("PIN does not match");
+    expect(screen.getByText("Use a 4-digit PIN")).toBeTruthy();
+    await enterPin(screen, "123456");
+    await expect(pending).resolves.toStrictEqual({
+      method: "pin",
+      status: "success",
+    });
+  });
+
+  it("keeps the configured prompt fallback for a controller that omits length metadata", async () => {
+    const controller = createDeviceAuthController(
+      { pinLength: 6 },
+      {
+        randomBytes: fixedRandomBytes,
+        storage: createMemoryDeviceAuthStorage(),
+        verifierIterations: 10,
+      }
+    );
+    await controller.setupPin({ confirmation: "123456", pin: "123456" });
+    jest.spyOn(controller, "getState").mockResolvedValue({
+      biometricAvailability: {
+        enrolled: false,
+        hardwareSupported: false,
+        reason: "hardware_unavailable",
+        supportedTypes: [],
+      },
+      biometricPreferenceEnabled: false,
+      effectiveBiometricEnabled: false,
+      isSessionValid: false,
+      needsSetup: false,
+    });
+    const ref = React.createRef<DeviceAuthHandle>();
+    const screen = await render(
+      <DeviceAuthProvider controller={controller} pinLength={6} ref={ref}>
+        <Text>Ready</Text>
+      </DeviceAuthProvider>
+    );
+
+    const pending = ref.current?.authenticate();
+    await screen.findByText("Enter PIN");
+    expect(screen.queryByText(/Use a .*digit PIN/u)).toBeNull();
+    await enterPin(screen, "123456");
+    await expect(pending).resolves.toStrictEqual({
       method: "pin",
       status: "success",
     });
