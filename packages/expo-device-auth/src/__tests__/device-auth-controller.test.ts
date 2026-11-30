@@ -5,6 +5,7 @@ import {
   createMemoryDeviceAuthStorage,
 } from "../device-auth-controller";
 import type { DeviceAuthStorage } from "../device-auth-controller";
+import type { DeviceAuthConfig } from "../types";
 
 const fixedRandomBytes = (length: number) =>
   Uint8Array.from({ length }, (_, index) => index + 1);
@@ -358,6 +359,9 @@ describe("deviceAuthController", () => {
 
     await firstController.setupPin({ confirmation: "1234", pin: "1234" });
     await firstController.authenticateWithPin("1234");
+    await expect(
+      storage.getItem("expo-device-auth.default.session")
+    ).resolves.toBe(JSON.stringify({ expiresAt: 6000, version: 1 }));
 
     const restartedController = createDeviceAuthController(
       {
@@ -382,6 +386,50 @@ describe("deviceAuthController", () => {
     now = 6000;
     await expect(restartedController.getState()).resolves.toMatchObject({
       isSessionValid: false,
+    });
+  });
+
+  it.each([
+    ["a legacy session", JSON.stringify({ expiresAt: 6000 })],
+    [
+      "an unsupported session version",
+      JSON.stringify({ expiresAt: 6000, version: 2 }),
+    ],
+    ["a nonnumeric expiry", JSON.stringify({ expiresAt: null, version: 1 })],
+    ["a damaged session record", "{"],
+  ])("requires a fresh PIN check after reading %s", async (_label, stored) => {
+    const storage = createMemoryDeviceAuthStorage();
+    const config: DeviceAuthConfig = {
+      pinLength: 4,
+      session: { persistAcrossRestarts: true, timeoutMs: 5000 },
+    };
+    const options = {
+      now: () => 1000,
+      randomBytes: fixedRandomBytes,
+      storage,
+      verifierIterations: 10,
+    };
+    const controller = createDeviceAuthController(config, options);
+    const pin = { confirmation: "1234", pin: "1234" };
+    const sessionKey = "expo-device-auth.default.session";
+    await controller.setupPin(pin);
+    await storage.setItem(sessionKey, stored);
+
+    const restartedController = createDeviceAuthController(config, options);
+    await expect(restartedController.getState()).resolves.toMatchObject({
+      isSessionValid: false,
+      needsSetup: false,
+    });
+    await expect(
+      restartedController.authenticateWithPin(pin.pin)
+    ).resolves.toStrictEqual({
+      method: "pin",
+      status: "success",
+    });
+    await expect(
+      createDeviceAuthController(config, options).getState()
+    ).resolves.toMatchObject({
+      isSessionValid: true,
     });
   });
 

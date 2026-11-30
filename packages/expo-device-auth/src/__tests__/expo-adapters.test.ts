@@ -13,6 +13,7 @@ import { clearAllMocks, mocked } from "../test-support/jest-mocks";
 import { Platform } from "../test-support/react-native-mock";
 
 jest.mock<Partial<typeof SecureStore>>("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
   deleteItemAsync: jest.fn<typeof SecureStore.deleteItemAsync>(),
   getItemAsync: jest.fn<typeof SecureStore.getItemAsync>(),
   setItemAsync: jest.fn<typeof SecureStore.setItemAsync>(),
@@ -58,7 +59,13 @@ describe("expo adapters", () => {
     await storage.deleteItem("credential");
 
     expect(SecureStore.getItemAsync).toHaveBeenCalledWith("credential");
-    expect(SecureStore.setItemAsync).toHaveBeenCalledWith("credential", "next");
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
+      "credential",
+      "next",
+      {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      }
+    );
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith("credential");
   });
 

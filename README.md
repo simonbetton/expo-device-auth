@@ -228,6 +228,8 @@ Lower-level controller helpers are exported for tests and custom integrations:
 
 The package never stores the raw PIN. It stores a salted verifier in Expo SecureStore, tracks failed attempts, and applies configurable lockout windows. Forgot PIN recovery belongs to the host app: verify the user through your own account recovery flow, then call `resetDeviceAuth()` and send the user through PIN setup again.
 
+The default iOS adapter stores PIN credentials and persisted sessions with device-only Keychain accessibility. After upgrading, a legacy persisted session requires a fresh local check. Existing PINs remain usable and their Keychain accessibility changes the next time the credential is written, including after a successful PIN check. Backups made before that write may still contain an eligible legacy Keychain record. [Expo SecureStore](https://docs.expo.dev/versions/v58.0.0/sdk/securestore/#securestorewhen_unlocked_this_device_only)
+
 ## Example App
 
 The example app lives in `apps/example`.

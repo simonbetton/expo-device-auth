@@ -56,6 +56,7 @@ Implicit session states are **locked**, **valid until a deadline**, **valid for 
 Invariants
 
 - A valid session requires a configured PIN. The expiry boundary is strict, `now < expiresAt`. Valid memory-only sessions belong to the controller that issued them. Lock, change and reset invalidate earlier memory sessions across coordinated controllers.
+- A persisted session requires a supported record version and finite numeric expiry. A missing, legacy or damaged session record requires a fresh local check. The PIN credential remains available during the upgrade.
 - A successful lock or reset prevents an earlier pending PIN or biometric result from reopening the session. A candidate biometric result also loses authority after a credential or preference write.
 - The runtime queue is per storage object or shared `coordinationKey`, and per scope. Expo wrappers share one key. Custom adapters over the same store must share an identity. Separate JS runtimes and out-of-band storage writers are outside the coordinator. Persistent revocation across a process restart requires successful storage deletion. The storage API has no cross-key transaction or rollback for adapters that mutate and then reject.
 
@@ -71,6 +72,8 @@ Invariants
 | Native prompt pending | Lock, reset, credential change, preference change, or request abort before completion | Discard obsolete result |
 | Persisted session write pending | Cancellation before write settles | Remove the new record after the write, then return cancelled if cleanup succeeds |
 | Operation pending | Storage or driver rejects | Reject the operation and release its queue position or native prompt slot |
+
+The default iOS adapter uses device-only Keychain accessibility for each credential and session write. Updates apply the setting to existing entries in place, including during successful PIN verification. Backups taken before that write can retain legacy credential records. Jest checks the adapter option and session transition. Physical-device backup and restore coverage is pending.
 
 ## Biometric preference and availability
 
