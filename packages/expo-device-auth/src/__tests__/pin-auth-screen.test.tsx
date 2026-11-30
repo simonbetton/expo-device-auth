@@ -8,7 +8,8 @@ import {
   createMemoryDeviceAuthStorage,
 } from "../device-auth-controller";
 import { PinAuthScreen } from "../pin-auth-screen";
-import { mockFn } from "../test-support/jest-mocks";
+import { deferred, mockFn } from "../test-support/jest-mocks";
+import type { AuthResult } from "../types";
 
 const fixedRandomBytes = (length: number) =>
   Uint8Array.from({ length }, (_, index) => index + 1);
@@ -25,6 +26,18 @@ const enterPin = async (
     });
   }
 };
+
+const mockPinCheck = () => {
+  const pending = deferred<AuthResult>();
+  return {
+    check: mockFn<Promise<AuthResult>, [pin: string, signal?: AbortSignal]>(
+      () => pending.promise
+    ),
+    finish: (result: AuthResult) => act(() => pending.resolve(result)),
+  };
+};
+
+const pinSuccess = { method: "pin", status: "success" } as const;
 
 describe("pinAuthScreen", () => {
   it("authenticates with PIN and reports the result", async () => {
@@ -166,4 +179,123 @@ describe("pinAuthScreen", () => {
     );
     expect(onResult).toHaveBeenCalledTimes(1);
   });
+
+  it("aborts reauthentication on unmount", async () => {
+    const pending = mockPinCheck();
+    const controller = createDeviceAuthController(
+      { pinLength: 4 },
+      { storage: createMemoryDeviceAuthStorage() }
+    );
+    controller.reauthenticateWithPin = pending.check;
+    const onResult = mockFn();
+    const screen = await render(
+      <PinAuthScreen
+        controller={controller}
+        mode="reauthenticate"
+        onResult={onResult}
+        pinLength={4}
+      />
+    );
+    await enterPin(screen, "1234");
+    await waitFor(() => expect(pending.check).toHaveBeenCalledTimes(1));
+    const [pin, signal] = pending.check.mock.calls[0] ?? [];
+    expect(pin).toBe("1234");
+    expect(signal?.aborted).toBe(false);
+
+    await screen.unmount();
+
+    expect(signal?.aborted).toBe(true);
+    await pending.finish({ status: "cancelled" });
+    expect(onResult).not.toHaveBeenCalled();
+  });
+
+  it("aborts before recovery and accepts a retry while the old check settles", async () => {
+    const pending = mockPinCheck();
+    const controller = createDeviceAuthController(
+      { pinLength: 4 },
+      { storage: createMemoryDeviceAuthStorage() }
+    );
+    controller.authenticateWithPin = pending.check;
+    const onResult = mockFn();
+    const onForgotPin = mockFn(() => {
+      expect(pending.check.mock.calls[0]?.[1]?.aborted).toBe(true);
+    });
+    const screen = await render(
+      <PinAuthScreen
+        controller={controller}
+        onForgotPin={onForgotPin}
+        onResult={onResult}
+        pinLength={4}
+      />
+    );
+
+    await enterPin(screen, "1234");
+    await waitFor(() => expect(pending.check).toHaveBeenCalledTimes(1));
+    expect(pending.check.mock.calls[0]?.[1]?.aborted).toBe(false);
+    await fireEvent.press(screen.getByText("Forgot PIN"));
+    expect(onForgotPin).toHaveBeenCalledTimes(1);
+    expect(onResult).not.toHaveBeenCalled();
+
+    pending.check.mockResolvedValueOnce(pinSuccess);
+    await enterPin(screen, "1234");
+    await waitFor(() => expect(onResult).toHaveBeenCalledWith(pinSuccess));
+    await pending.finish({ status: "cancelled" });
+    expect(onResult).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["controller", "mode"] as const)(
+    "retires the active verification when the %s changes",
+    async (changed) => {
+      const pending = mockPinCheck();
+      const controller = createDeviceAuthController(
+        { pinLength: 4 },
+        { storage: createMemoryDeviceAuthStorage() }
+      );
+      controller.authenticateWithPin = pending.check;
+      const onResult = mockFn();
+      const screen = await render(
+        <PinAuthScreen
+          controller={controller}
+          onResult={onResult}
+          pinLength={4}
+        />
+      );
+      await enterPin(screen, "1234");
+      await waitFor(() => expect(pending.check).toHaveBeenCalledTimes(1));
+
+      const replacement =
+        changed === "controller"
+          ? createDeviceAuthController(
+              { pinLength: 4 },
+              { storage: createMemoryDeviceAuthStorage() }
+            )
+          : controller;
+      const replacementCheck = mockFn<
+        Promise<AuthResult>,
+        [pin: string, signal?: AbortSignal]
+      >().mockResolvedValue(pinSuccess);
+      const mode = changed === "controller" ? "authenticate" : "reauthenticate";
+      if (mode === "authenticate") {
+        replacement.authenticateWithPin = replacementCheck;
+      } else {
+        replacement.reauthenticateWithPin = replacementCheck;
+      }
+
+      await screen.rerender(
+        <PinAuthScreen
+          controller={replacement}
+          mode={mode}
+          onResult={onResult}
+          pinLength={4}
+        />
+      );
+
+      expect(pending.check.mock.calls[0]?.[1]?.aborted).toBe(true);
+      await enterPin(screen, "1234");
+      await waitFor(() => expect(onResult).toHaveBeenCalledWith(pinSuccess));
+      expect(replacementCheck.mock.calls[0]?.[1]?.aborted).toBe(false);
+      await pending.finish(pinSuccess);
+      expect(onResult).toHaveBeenCalledTimes(1);
+    }
+  );
 });
