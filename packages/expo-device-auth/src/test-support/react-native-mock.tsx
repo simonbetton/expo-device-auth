@@ -1,5 +1,7 @@
 import React from "react";
 
+export const Platform: { OS: "android" | "ios" } = { OS: "ios" };
+
 type AppStateListener = (state: "active" | "background" | "inactive") => void;
 
 const appStateListeners = new Set<AppStateListener>();

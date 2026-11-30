@@ -1,5 +1,6 @@
 import * as LocalAuthentication from "expo-local-authentication";
 import * as SecureStore from "expo-secure-store";
+import { Platform } from "react-native";
 import { NitroModules } from "react-native-nitro-modules";
 import type { HybridObject } from "react-native-nitro-modules";
 
@@ -71,6 +72,27 @@ const mapAuthenticationType = (
   }
 };
 
+const getBiometricEnrollment = async (): Promise<
+  Pick<BiometricAvailability, "androidEnrolledLevel" | "enrolled">
+> => {
+  if (Platform.OS !== "android") {
+    return { enrolled: await LocalAuthentication.isEnrolledAsync() };
+  }
+
+  const level = await LocalAuthentication.getEnrolledLevelAsync();
+  switch (level) {
+    case LocalAuthentication.SecurityLevel.BIOMETRIC_STRONG: {
+      return { androidEnrolledLevel: "strong", enrolled: true };
+    }
+    case LocalAuthentication.SecurityLevel.BIOMETRIC_WEAK: {
+      return { androidEnrolledLevel: "weak", enrolled: true };
+    }
+    default: {
+      return { enrolled: false };
+    }
+  }
+};
+
 export const createExpoSecureStoreStorage = (): DeviceAuthStorage => ({
   coordinationKey: SecureStore,
   async deleteItem(key) {
@@ -127,15 +149,15 @@ export const createExpoBiometricDriver = (): BiometricDriver => ({
       };
     }
 
-    const [enrolled, supportedAuthenticationTypes] = await Promise.all([
-      LocalAuthentication.isEnrolledAsync(),
+    const [enrollment, supportedAuthenticationTypes] = await Promise.all([
+      getBiometricEnrollment(),
       LocalAuthentication.supportedAuthenticationTypesAsync(),
     ]);
 
     return {
-      enrolled,
+      ...enrollment,
       hardwareSupported: true,
-      reason: enrolled ? "available" : "not_enrolled",
+      reason: enrollment.enrolled ? "available" : "not_enrolled",
       supportedTypes: supportedAuthenticationTypes.map(mapAuthenticationType),
     };
   },

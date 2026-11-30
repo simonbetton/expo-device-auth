@@ -76,15 +76,17 @@ Invariants
 
 The implicit states are **off**, **preferred but unavailable**, and **effective**. Hardware and enrollment are observed through the driver. The stored preference is independent of enrollment. The public preference reports false on unsupported hardware even if a stored preference exists.
 
+On Android, effective availability requires enrollment that meets the configured biometric strength. The built-in driver reports the strongest enrolled Android level in `biometricAvailability.androidEnrolledLevel` alongside raw enrollment. An injected driver can also supply that level. Drivers without level information retain their existing enrollment behavior. [Expo LocalAuthentication](https://docs.expo.dev/versions/v58.0.0/sdk/local-authentication/#localauthenticationgetenrolledlevelasync)
+
 | From | Event and guard | Next state or result |
 | --- | --- | --- |
 | Absent | Set preference | `no_pin` |
-| Off | Setup with default enabled and supported hardware | Preferred, effective if enrolled |
-| Off or preferred | Enable with supported hardware, valid session and no enrollment | Preferred, unavailable until enrollment |
-| Off or preferred | Enable with supported and enrolled hardware, valid session | Begin native confirmation; commit against current credential if operation and session are still valid |
+| Off | Setup with default enabled and supported hardware | Preferred, effective if enrollment meets the policy |
+| Off or preferred | Enable with supported hardware, valid session and no enrollment that meets the policy | Preferred, unavailable until suitable enrollment |
+| Off or preferred | Enable with supported hardware, enrollment that meets the policy and a valid session | Begin native confirmation and commit against the current credential if the operation and session are still valid |
 | Any configured | Disable | Off, or `reauthentication_required` if a stored opt-in is protected by `requireAuthToDisable` and the session is invalid |
 | Any configured | Enable with unsupported hardware | `biometric_unavailable`; clears an unprotected stored preference or a protected one authorized by a valid session |
-| Preferred | Enrollment becomes available or unavailable | Effective when supported and enrolled, otherwise preferred but unavailable |
+| Preferred | Enrollment or configured strength changes | Effective when supported and enrollment meets the policy. Otherwise the preference stays on and PIN remains available. |
 | Effective | Request fresh biometric authentication | Native prompt opens if the scope has no native prompt open. Success starts a session only if authorization remains current. |
 | Native prompt open | Native failure, or another request while prompt is open | Cancelled; provider may fall back to PIN. Native settlement releases the slot. |
 | Any | Reset commits | Off |
