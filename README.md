@@ -25,20 +25,25 @@ See the [state-machine audit](docs/state-machines.md) for authentication transit
 | React                | `>=19.3.0`                         |
 | Node package manager | `pnpm@12.23.0` for this repository |
 
-Use a development build for biometric testing. Expo Go is not the supported target for this package because the native modules used by the config plugin need to be available in the app build.
-
 ## Installation
 
+Build a local tarball of this pre-release from a clone of the repository using Node 26 and pnpm 12.23.0.
+
 ```sh
-npm install expo-device-auth
-npx expo install expo-local-authentication expo-secure-store
+pnpm install --frozen-lockfile
+pnpm --filter expo-device-auth pack --pack-destination "$PWD"
 ```
 
-The package config plugin also wires `react-native-quick-crypto`, which is used by the verifier implementation.
+The tarball is `expo-device-auth-0.0.0.tgz` at the repository root. From your Expo SDK 58 app, install the Expo modules and the tarball.
+
+```sh
+pnpm exec expo install expo-local-authentication expo-secure-store
+pnpm add "/absolute/path/to/expo-device-auth/expo-device-auth-0.0.0.tgz"
+```
 
 ## Expo Configuration
 
-Add the plugin to your Expo config:
+Add the following plugin entry to your Expo config.
 
 ```json
 {
@@ -55,6 +60,10 @@ Add the plugin to your Expo config:
   }
 }
 ```
+
+If Expo added standalone `expo-local-authentication` or `expo-secure-store` plugin entries during installation, remove those entries and keep both packages installed. Set their Face ID and Android backup options on the `expo-device-auth` entry so Expo applies the options once.
+
+Run `pnpm exec expo config --type introspect` to check the generated configuration. Create a development build with `pnpm exec expo run:ios` or `pnpm exec expo run:android` to include the native modules used for biometric prompts and PIN verification.
 
 Plugin options:
 
