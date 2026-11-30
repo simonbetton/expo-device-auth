@@ -1,6 +1,7 @@
 import type {
   DeviceAuthConfig,
   NormalizedDeviceAuthConfig,
+  PinLength,
   SessionTimeout,
 } from "./types";
 
@@ -13,10 +14,14 @@ const isPositiveDuration = (value: number): boolean =>
   Number.isFinite(value) && value > 0;
 
 const validatePolicies = (
+  pinLength: PinLength,
   timeoutMs: SessionTimeout,
   attemptsPerStep: number,
   lockoutsMs: number[]
 ): void => {
+  if (pinLength !== 4 && pinLength !== 6) {
+    throw new Error("PIN length must be 4 or 6");
+  }
   if (timeoutMs !== "infinite" && !isPositiveDuration(timeoutMs)) {
     throw new Error("Session timeout must be finite and positive");
   }
@@ -31,6 +36,7 @@ const validatePolicies = (
 export const normalizeDeviceAuthConfig = (
   config: DeviceAuthConfig
 ): NormalizedDeviceAuthConfig => {
+  const { pinLength } = config;
   const timeoutMs = config.session?.timeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS;
   const persistAcrossRestarts = config.session?.persistAcrossRestarts ?? false;
   const attemptsPerStep = config.pinAttempts?.attemptsPerStep ?? 5;
@@ -49,7 +55,7 @@ export const normalizeDeviceAuthConfig = (
     );
   }
 
-  validatePolicies(timeoutMs, attemptsPerStep, lockoutsMs);
+  validatePolicies(pinLength, timeoutMs, attemptsPerStep, lockoutsMs);
 
   return {
     biometrics: {
@@ -61,7 +67,7 @@ export const normalizeDeviceAuthConfig = (
       attemptsPerStep,
       lockoutsMs: [...lockoutsMs],
     },
-    pinLength: config.pinLength,
+    pinLength,
     scopeKey,
     session: {
       persistAcrossRestarts,
