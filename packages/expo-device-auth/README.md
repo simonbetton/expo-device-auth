@@ -10,7 +10,7 @@ Expo-first local device authentication for React Native apps.
 
 ## Install
 
-Build a local tarball of this pre-release from a clone of the repository using Node 26 and pnpm 12.23.0.
+Build a local tarball of this pre-release from a clone of the repository using Node 26 and pnpm 12.27.0.
 
 ```sh
 pnpm install --frozen-lockfile
