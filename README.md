@@ -23,11 +23,11 @@ See the [state-machine audit](docs/state-machines.md) for authentication transit
 | Expo                 | `>=58 <59`                         |
 | React Native         | `>=0.88 <0.89`                     |
 | React                | `>=19.3.0`                         |
-| Node package manager | `pnpm@12.23.0` for this repository |
+| Node package manager | `pnpm@12.27.0` for this repository |
 
 ## Installation
 
-Build a local tarball of this pre-release from a clone of the repository using Node 26 and pnpm 12.23.0.
+Build a local tarball of this pre-release from a clone of the repository using Node 26 and pnpm 12.27.0.
 
 ```sh
 pnpm install --frozen-lockfile
