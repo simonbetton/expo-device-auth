@@ -34,9 +34,7 @@ jobs:
           persist-credentials: false
       - name: Scan JavaScript, TypeScript, and React
         run: >-
-          pipx run --spec semgrep==1.189.0 semgrep scan
-          --config p/javascript --config p/typescript --config p/react
-          --metrics=off --error .
+          pipx run --spec semgrep==1.189.0 semgrep scan --config p/javascript --config p/typescript --config p/react --metrics=off --error .
 
   zizmor:
     runs-on: ubuntu-latest
